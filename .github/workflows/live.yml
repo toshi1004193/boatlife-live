@@ -21,9 +21,32 @@ permissions:
   contents: write                # live/before_日付.json を保存するため
 
 jobs:
-  live:
+  # Cloudflare の時計係(boatlife-cron)が動かしているときは、GitHub 自身の定期実行(schedule)は何もしない(二重取得を防ぐ)。
+  # 時計係が 10 分以内にこの作業を起動していれば(workflow_dispatch)、定期実行の分は止める。
+  # 時計係が止まったら(合鍵の期限切れなど)、自動で GitHub の定期実行だけで動く形にもどる
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: read
+    outputs:
+      skip: ${{ steps.c.outputs.skip }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '-10 min' +%Y-%m-%dT%H:%M:%SZ)
+          n=$(gh api "repos/${{ github.repository }}/actions/workflows/live.yml/runs?event=workflow_dispatch&created=%3E%3D$since" --jq '.total_count' || echo 0)
+          echo "時計係の起動: 10分以内に $n 回"
+          if [ "${n:-0}" -gt 0 ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+
+  live:
+    needs: check
+    # 定期実行で時計係が動いているときは止める。手動・時計係からの起動(check を飛ばす)ときは動く
+    if: ${{ !cancelled() && needs.check.outputs.skip != '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15          # ふだんは5分以内に終わる(live_before.py で時間を区切っている)。15分は保険
     env:
       TZ: Asia/Tokyo
       PYTHONIOENCODING: utf-8

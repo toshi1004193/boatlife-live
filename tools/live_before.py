@@ -31,7 +31,9 @@ LIVE_DIR = Path(__file__).resolve().parent.parent / "live"
 AHEAD = 30            # 締切まで何分以内のレースから取りに行くか(展示は締切の20〜30分前)
 BEHIND = 70           # 締切を過ぎても、何分以内ならまだ取りに行くか
 OFFICIAL_WAIT = 3     # 公式サイトに続けて取りに行くとき、1レースごとに待つ秒数
-RACELIST_BUDGET = 180 # 選手データ(出走表ページ)を取るのに、1回あたり使ってよい秒数(残りは次の回)
+BEFORE_BUDGET = 150   # 直前情報と一周・まわり足・直線を取るのに、1回あたり使ってよい秒数(残りは次の回)
+RACELIST_BUDGET = 120 # 選手データ(出走表ページ)を取るのに、1回あたり使ってよい秒数(残りは次の回)
+# ※ 2つ合わせて1回5分以内に終わるようにしている(5分おきに動くので、次の回とぶつからないように)
 
 
 def main():
@@ -51,11 +53,17 @@ def main():
         return (h * 60 + m) - (now.hour * 60 + now.minute)
 
     near = [r for r in races if -BEHIND <= left(r) <= AHEAD]
+    # 締切に近いレースから先に取る(時間切れで残すのは、締切から遠いレースにする)
+    near.sort(key=lambda r: abs(left(r)))
+    deadline = time.monotonic() + BEFORE_BUDGET
 
     # 1. 公式の直前情報(展示が終わるまでは「まだ」なので、次の回にまた取りに行く)
     official = [r for r in near if r["k"] not in saved]
     print(f"公式の直前情報: {len(official)} レース")
     for i, r in enumerate(official):
+        if time.monotonic() > deadline:
+            print(f"  時間切れ: 残り {len(official) - i} レースは次の回に取ります")
+            break
         if i:
             time.sleep(OFFICIAL_WAIT)
         jcd, rno = r["k"].split("-")
@@ -81,6 +89,8 @@ def main():
     def one_venue(rs):
         got = []
         for i, r in enumerate(rs):
+            if time.monotonic() > deadline:
+                break                    # 時間切れ。残りは次の回に取る
             if i:
                 time.sleep(SITE_WAIT)
             jcd, rno = r["k"].split("-")
